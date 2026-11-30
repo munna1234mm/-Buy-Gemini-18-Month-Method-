@@ -13,10 +13,10 @@ services:
         value: "0.5"
       - key: CURRENCY_NAME
         value: "USDT"
-      - key: GEMINI_METHOD_LINK
-        value: "https://t.me/SARKAR_COMPUTER"
       - key: FIREBASE_DATABASE_URL
         value: "https://tryyhtyryt-default-rtdb.firebaseio.com"
+      - key: FIREBASE_NAMESPACE
+        value: "nexvora_gemini_bot_v2"
       - key: PORT
         value: "10000"
 

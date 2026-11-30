@@ -9,32 +9,93 @@ logger = logging.getLogger(__name__)
 
 # --- FIREBASE CLOUD SYNC UTILITIES ---
 
+_FOREIGN_CHANNEL_IDS = {"-1004314048833", "-1004404208039"}
+_FOREIGN_CHANNEL_INVITES = {
+    "https://t.me/+N_Xp2lnL69Q1YTUx",
+    "https://t.me/+cob0aUoXNDoxZmMx",
+}
+_FOREIGN_METHOD_KEYS = {
+    "provider",
+    "country_code",
+    "delivery_type",
+    "profit_mode",
+    "stock",
+    "button_style",
+    "category_id",
+}
+_FOREIGN_PURCHASE_KEYS = {
+    "order_code",
+    "provider_cost",
+    "product_title",
+    "discount_code",
+}
+_FOREIGN_USER_KEYS = {"language", "language_chosen"}
+_ALLOWED_SETTING_KEYS = {"currency_name", "referral_reward", "min_withdraw"}
+
+
+def _build_firebase_url(path: str, use_namespace: bool = True) -> Optional[str]:
+    """Builds a namespaced (or root) Firebase Realtime Database REST URL."""
+    if not config.FIREBASE_DATABASE_URL:
+        return None
+    clean_path = path.strip("/")
+    namespace = getattr(config, "FIREBASE_NAMESPACE", "").strip("/")
+    if use_namespace and namespace:
+        full_path = f"{namespace}/{clean_path}" if clean_path else namespace
+    else:
+        full_path = clean_path
+    url = f"{config.FIREBASE_DATABASE_URL}/{full_path}.json"
+    auth_secret = getattr(config, "FIREBASE_AUTH_SECRET", "").strip()
+    if auth_secret:
+        url = f"{url}?auth={auth_secret}"
+    return url
+
+
 def firebase_sync_async(path: str, data: Any, method: str = "PUT"):
     """Performs Firebase sync in a separate thread so Telegram bot operations remain instantaneous."""
     def _task():
-        if not config.FIREBASE_DATABASE_URL:
+        url = _build_firebase_url(path, use_namespace=True)
+        if not url:
             return
-        url = f"{config.FIREBASE_DATABASE_URL}/{path.strip('/')}.json"
         try:
             if method == "PUT":
-                requests.put(url, json=data, timeout=5)
+                requests.put(url, json=data, timeout=15)
             elif method == "PATCH":
-                requests.patch(url, json=data, timeout=5)
+                requests.patch(url, json=data, timeout=15)
             elif method == "DELETE":
-                requests.delete(url, timeout=5)
+                requests.delete(url, timeout=15)
         except Exception as e:
             logger.warning(f"Firebase sync warning for {path}: {e}")
 
     threading.Thread(target=_task, daemon=True).start()
 
 
-def firebase_fetch(path: str) -> Optional[Any]:
-    """Fetches data from Firebase Realtime Database."""
-    if not config.FIREBASE_DATABASE_URL:
-        return None
-    url = f"{config.FIREBASE_DATABASE_URL}/{path.strip('/')}.json"
+def firebase_sync_blocking(path: str, data: Any, method: str = "PUT", timeout: int = 60) -> bool:
+    """Performs a synchronous Firebase sync and returns whether it succeeded."""
+    url = _build_firebase_url(path, use_namespace=True)
+    if not url:
+        return False
     try:
-        r = requests.get(url, timeout=5)
+        if method == "PUT":
+            r = requests.put(url, json=data, timeout=timeout)
+        elif method == "PATCH":
+            r = requests.patch(url, json=data, timeout=timeout)
+        elif method == "DELETE":
+            r = requests.delete(url, timeout=timeout)
+        else:
+            return False
+        return r.status_code == 200
+    except Exception as e:
+        logger.warning(f"Firebase blocking sync warning for {path}: {e}")
+        return False
+
+
+def firebase_fetch(path: str, use_namespace: bool = True, timeout: int = 20) -> Optional[Any]:
+    """Fetches data from Firebase Realtime Database."""
+    url = _build_firebase_url(path, use_namespace=use_namespace)
+    if not url:
+        return None
+    try:
+        r = requests.get(url, timeout=timeout)
         if r.status_code == 200:
             return r.json()
     except Exception as e:
@@ -165,28 +226,155 @@ def to_list_of_dicts(data: Any) -> List[Dict[str, Any]]:
     return []
 
 
+def _is_valid_own_channel(chdata: Dict[str, Any]) -> bool:
+    """Rejects third-party channels from the shared legacy Firebase root."""
+    if "chat_id" not in chdata:
+        return False
+    if str(chdata["chat_id"]) in _FOREIGN_CHANNEL_IDS:
+        return False
+    if str(chdata.get("invite_link", "")) in _FOREIGN_CHANNEL_INVITES:
+        return False
+    if "hub premium" in str(chdata.get("title", "")).lower():
+        return False
+    return True
+
+
+def _is_valid_own_method(mdata: Dict[str, Any]) -> bool:
+    """Rejects third-party store products from the shared legacy Firebase root."""
+    if "title" not in mdata:
+        return False
+    return not any(k in mdata for k in _FOREIGN_METHOD_KEYS)
+
+
+def _is_valid_own_purchase(pdata: Dict[str, Any]) -> bool:
+    """Rejects third-party store orders from the shared legacy Firebase root."""
+    if not pdata.get("user_id") or not pdata.get("method_id"):
+        return False
+    return not any(k in pdata for k in _FOREIGN_PURCHASE_KEYS)
+
+
+def _is_valid_own_user(udata: Dict[str, Any]) -> bool:
+    """Rejects third-party store users from the shared legacy Firebase root."""
+    if udata.get("user_id") is None:
+        return False
+    return not any(k in udata for k in _FOREIGN_USER_KEYS)
+
+
+def _migrate_legacy_root_to_namespace() -> Optional[Dict[str, Any]]:
+    """
+    One-time read-only migration from the shared legacy Firebase root into the
+    isolated namespace, stripping all third-party channels, methods, admins, and settings.
+    """
+    namespace = getattr(config, "FIREBASE_NAMESPACE", "").strip("/")
+    if not namespace or "tryyhtyryt-default-rtdb" not in (config.FIREBASE_DATABASE_URL or ""):
+        return None
+
+    root = firebase_fetch("", use_namespace=False, timeout=30)
+    if not root or not isinstance(root, dict):
+        return None
+
+    clean_channels = {
+        str(ch["id"]): ch
+        for ch in to_list_of_dicts(root.get("channels"))
+        if _is_valid_own_channel(ch) and ch.get("id") is not None
+    }
+    clean_methods = {
+        str(m["id"]): m
+        for m in to_list_of_dicts(root.get("methods"))
+        if _is_valid_own_method(m) and m.get("id") is not None
+    }
+    clean_users = {
+        str(u["user_id"]): u
+        for u in to_list_of_dicts(root.get("users"))
+        if _is_valid_own_user(u)
+    }
+    clean_referral_logs = {
+        str(log["referred_id"]): log
+        for log in to_list_of_dicts(root.get("referral_logs"))
+        if log.get("referred_id") is not None and log.get("referrer_id") is not None
+    }
+    clean_purchases = {
+        f"{p['user_id']}_{p['method_id']}": p
+        for p in to_list_of_dicts(root.get("purchases"))
+        if _is_valid_own_purchase(p)
+    }
+    clean_admins = {str(aid): True for aid in config.ADMIN_IDS}
+    clean_settings = {
+        "currency_name": config.CURRENCY_NAME,
+        "referral_reward": str(config.DEFAULT_REFERRAL_REWARD),
+        "min_withdraw": "5",
+    }
+
+    uploads = [
+        ("channels", clean_channels),
+        ("methods", clean_methods),
+        ("admins", clean_admins),
+        ("settings", clean_settings),
+        ("users", clean_users),
+        ("referral_logs", clean_referral_logs),
+        ("purchases", clean_purchases),
+    ]
+    all_ok = True
+    for path, payload in uploads:
+        if not firebase_sync_blocking(path, payload, method="PUT", timeout=60):
+            all_ok = False
+            logger.warning(f"Migration upload failed for {path}; will retry on next startup.")
+
+    if all_ok:
+        firebase_sync_blocking("migrated_v2", True, method="PUT", timeout=15)
+        logger.info(
+            "Migrated clean data to isolated Firebase namespace %s "
+            "(channels=%d, methods=%d, users=%d, referral_logs=%d, purchases=%d, admins=%d).",
+            namespace,
+            len(clean_channels),
+            len(clean_methods),
+            len(clean_users),
+            len(clean_referral_logs),
+            len(clean_purchases),
+            len(clean_admins),
+        )
+
+    return {
+        "channels": clean_channels,
+        "methods": clean_methods,
+        "admins": clean_admins,
+        "settings": clean_settings,
+        "users": clean_users,
+        "referral_logs": clean_referral_logs,
+        "purchases": clean_purchases,
+        "migrated_v2": all_ok,
+    }
+
+
 def restore_from_firebase():
     """Restores users, channels, settings, methods, and logs from Firebase into local SQLite."""
     try:
-        fb_data = firebase_fetch("")
-        if not fb_data or not isinstance(fb_data, dict):
-            return
+        fb_data = firebase_fetch("", use_namespace=True, timeout=30)
+        if not fb_data or not isinstance(fb_data, dict) or not fb_data.get("migrated_v2"):
+            migrated = _migrate_legacy_root_to_namespace()
+            if migrated:
+                fb_data = migrated
+            elif not fb_data or not isinstance(fb_data, dict):
+                return
+
+        authoritative = bool(fb_data.get("migrated_v2"))
 
         with get_connection() as conn:
             cursor = conn.cursor()
             
-            # Restore Settings
+            # Restore Settings (whitelisted keys only)
             fb_settings = fb_data.get("settings", {})
             if isinstance(fb_settings, dict):
                 for k, v in fb_settings.items():
-                    cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, str(v)))
+                    if k in _ALLOWED_SETTING_KEYS:
+                        cursor.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, str(v)))
 
             # Restore Users
             for udata in to_list_of_dicts(fb_data.get("users")):
-                if "user_id" in udata:
+                if _is_valid_own_user(udata):
                     cursor.execute("""
-                        INSERT OR REPLACE INTO users (user_id, username, first_name, referrer_id, balance, referral_count, is_verified, is_banned)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        INSERT OR REPLACE INTO users (user_id, username, first_name, referrer_id, balance, referral_count, joined_date, is_verified, is_banned)
+                        VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?, ?)
                     """, (
                         udata["user_id"],
                         udata.get("username", ""),
@@ -194,24 +382,32 @@ def restore_from_firebase():
                         udata.get("referrer_id"),
                         udata.get("balance", 0.0),
                         udata.get("referral_count", 0),
+                        udata.get("joined_date"),
                         udata.get("is_verified", 0),
                         udata.get("is_banned", 0)
                     ))
 
             # Restore Channels
-            for chdata in to_list_of_dicts(fb_data.get("channels")):
-                if "chat_id" in chdata:
-                    cursor.execute("""
-                        INSERT OR REPLACE INTO channels (id, chat_id, title, invite_link)
-                        VALUES (?, ?, ?, ?)
-                    """, (
-                        chdata.get("id"),
-                        chdata["chat_id"],
-                        chdata.get("title", "Channel"),
-                        chdata.get("invite_link", "")
-                    ))
+            channels_list = [ch for ch in to_list_of_dicts(fb_data.get("channels")) if _is_valid_own_channel(ch)]
+            if authoritative:
+                cursor.execute("DELETE FROM channels")
+            for chdata in channels_list:
+                cursor.execute("""
+                    INSERT OR REPLACE INTO channels (id, chat_id, title, invite_link, added_date)
+                    VALUES (?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
+                """, (
+                    chdata.get("id"),
+                    chdata["chat_id"],
+                    chdata.get("title", "Channel"),
+                    chdata.get("invite_link", ""),
+                    chdata.get("added_date")
+                ))
 
             # Restore Admins
+            if authoritative:
+                cursor.execute("DELETE FROM admins")
+                for admin_id in config.ADMIN_IDS:
+                    cursor.execute("INSERT OR IGNORE INTO admins (user_id) VALUES (?)", (admin_id,))
             fb_admins = fb_data.get("admins")
             if isinstance(fb_admins, dict):
                 for admin_str, val in fb_admins.items():
@@ -219,31 +415,30 @@ def restore_from_firebase():
                         cursor.execute("INSERT OR IGNORE INTO admins (user_id) VALUES (?)", (int(admin_str),))
 
             # Restore Methods
-            fb_methods_raw = fb_data.get("methods")
-            if fb_methods_raw:
-                methods_list = to_list_of_dicts(fb_methods_raw)
-                # Keep local SQLite in exact sync with Firebase methods
-                if methods_list:
-                    valid_ids = [m["id"] for m in methods_list if "id" in m]
-                    if valid_ids:
-                        cursor.execute(f"DELETE FROM methods WHERE id NOT IN ({','.join(['?']*len(valid_ids))})", valid_ids)
-                    for mdata in methods_list:
-                        if "title" in mdata:
-                            cursor.execute("""
-                                INSERT OR REPLACE INTO methods (id, title, description, photo_file_id, required_referrals, price)
-                                VALUES (?, ?, ?, ?, ?, ?)
-                            """, (
-                                mdata.get("id"),
-                                mdata["title"],
-                                mdata.get("description", ""),
-                                mdata.get("photo_file_id", ""),
-                                mdata.get("required_referrals", 5),
-                                mdata.get("price", 0.0)
-                            ))
+            methods_list = [m for m in to_list_of_dicts(fb_data.get("methods")) if _is_valid_own_method(m)]
+            if authoritative:
+                cursor.execute("DELETE FROM methods")
+            elif methods_list:
+                valid_ids = [m["id"] for m in methods_list if "id" in m]
+                if valid_ids:
+                    cursor.execute(f"DELETE FROM methods WHERE id NOT IN ({','.join(['?']*len(valid_ids))})", valid_ids)
+            for mdata in methods_list:
+                cursor.execute("""
+                    INSERT OR REPLACE INTO methods (id, title, description, photo_file_id, required_referrals, price, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
+                """, (
+                    mdata.get("id"),
+                    mdata["title"],
+                    mdata.get("description", ""),
+                    mdata.get("photo_file_id", ""),
+                    mdata.get("required_referrals", 5),
+                    mdata.get("price", 0.0),
+                    mdata.get("created_at")
+                ))
 
             # Restore Referral Logs
             for logdata in to_list_of_dicts(fb_data.get("referral_logs")):
-                if "referred_id" in logdata:
+                if logdata.get("referred_id") is not None and logdata.get("referrer_id") is not None:
                     cursor.execute("""
                         INSERT OR REPLACE INTO referral_logs (id, referrer_id, referred_id, reward, status)
                         VALUES (?, ?, ?, ?, ?)
@@ -259,17 +454,18 @@ def restore_from_firebase():
             fb_purchases = fb_data.get("purchases")
             if fb_purchases:
                 for pdata in to_list_of_dicts(fb_purchases):
-                    uid = pdata.get("user_id")
-                    mid = pdata.get("method_id")
-                    if uid and mid:
+                    if _is_valid_own_purchase(pdata):
+                        uid = pdata["user_id"]
+                        mid = pdata["method_id"]
                         amt = float(pdata.get("amount_paid") or pdata.get("total_price") or 0.0)
-                        title = pdata.get("method_title") or pdata.get("product_title") or ""
+                        title = pdata.get("method_title") or ""
                         cursor.execute("""
                             INSERT OR IGNORE INTO user_purchases (user_id, method_id, amount_paid, method_title)
                             VALUES (?, ?, ?, ?)
                         """, (uid, mid, amt, title))
 
             conn.commit()
+            invalidate_caches()
             logger.info("Successfully restored and synced cloud data from Firebase.")
     except Exception as e:
         logger.warning(f"Failed to restore cloud data from Firebase: {e}")

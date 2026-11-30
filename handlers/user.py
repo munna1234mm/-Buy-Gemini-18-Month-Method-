@@ -84,10 +84,10 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def check_join_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handles '✅ I Have Joined / Verify' click."""
     query = update.callback_query
-    await query.answer()
 
     user = update.effective_user
     if not user:
+        await query.answer()
         return
 
     user_id = user.id
@@ -109,6 +109,8 @@ async def check_join_callback_handler(update: Update, context: ContextTypes.DEFA
         except Exception:
             pass
         return
+
+    await query.answer()
 
     # User joined all channels successfully
     database.set_user_verified(user_id, True)
@@ -297,10 +299,13 @@ async def user_balance_callback(update: Update, context: ContextTypes.DEFAULT_TY
 async def user_method_details_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handles click on any dynamic method button."""
     query = update.callback_query
-    await query.answer()
 
     eff_user = update.effective_user
     if not eff_user:
+        try:
+            await query.answer()
+        except Exception:
+            pass
         return
     user_id = eff_user.id
     user, _ = database.get_or_create_user(
@@ -317,7 +322,10 @@ async def user_method_details_callback(update: Update, context: ContextTypes.DEF
 
     method = database.get_method(method_id)
     if not method:
-        await query.answer("❌ This method is no longer available.", show_alert=True)
+        try:
+            await query.answer("❌ This method is no longer available.", show_alert=True)
+        except Exception:
+            pass
         try:
             await query.edit_message_text(
                 "❌ This method is no longer available.",
@@ -326,6 +334,11 @@ async def user_method_details_callback(update: Update, context: ContextTypes.DEF
         except Exception:
             pass
         return
+
+    try:
+        await query.answer()
+    except Exception:
+        pass
 
     required_refs = int(method.get("required_referrals", 0))
     method_price = float(method.get("price", 0.0))
@@ -477,20 +490,22 @@ async def user_method_details_callback(update: Update, context: ContextTypes.DEF
 async def buy_method_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handles purchase confirmation and balance deduction for a method."""
     query = update.callback_query
-    await query.answer()
 
     eff_user = update.effective_user
     if not eff_user:
+        await query.answer()
         return
     user_id = eff_user.id
     user = database.get_user(user_id)
     if not user:
+        await query.answer()
         return
 
     data = query.data
     try:
         method_id = int(data.split("_")[2])
     except (IndexError, ValueError):
+        await query.answer()
         return
 
     method = database.get_method(method_id)

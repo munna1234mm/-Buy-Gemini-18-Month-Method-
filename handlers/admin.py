@@ -1,6 +1,6 @@
 import logging
 import asyncio
-from typing import Any
+from typing import Any, Optional
 from telegram import Update, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import (
     ContextTypes,
@@ -106,7 +106,6 @@ async def admin_command_handler(update: Update, context: ContextTypes.DEFAULT_TY
 async def admin_menu_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handles admin main navigation callbacks."""
     query = update.callback_query
-    await query.answer()
 
     if not await is_admin_authorized(update):
         await query.answer("⛔ Unauthorized", show_alert=True)
@@ -115,6 +114,7 @@ async def admin_menu_callback_handler(update: Update, context: ContextTypes.DEFA
     data = query.data
 
     if data == "admin_main" or data == "admin_stats":
+        await query.answer()
         stats = database.get_stats()
         currency = database.get_setting("currency_name", config.CURRENCY_NAME)
         text = (
@@ -135,6 +135,7 @@ async def admin_menu_callback_handler(update: Update, context: ContextTypes.DEFA
             await query.message.reply_text(text, reply_markup=get_admin_inline_menu(), parse_mode=ParseMode.HTML)
 
     elif data == "admin_methods":
+        await query.answer()
         methods = database.get_all_methods()
         text = (
             f"📚 <b>Methods & Courses Manager</b>\n\n"
@@ -152,6 +153,7 @@ async def admin_menu_callback_handler(update: Update, context: ContextTypes.DEFA
         if not m:
             await query.answer("❌ Method not found.", show_alert=True)
             return
+        await query.answer()
         
         currency = database.get_setting("currency_name", config.CURRENCY_NAME)
         import re
@@ -181,6 +183,8 @@ async def admin_menu_callback_handler(update: Update, context: ContextTypes.DEFA
         if m:
             database.delete_method(mid)
             await query.answer(f"✅ Deleted {m['title']}", show_alert=True)
+        else:
+            await query.answer()
         methods = database.get_all_methods()
         text = (
             f"📚 <b>Methods & Courses Manager</b>\n\n"
@@ -194,6 +198,7 @@ async def admin_menu_callback_handler(update: Update, context: ContextTypes.DEFA
             await query.message.reply_text(text, reply_markup=get_methods_manager_keyboard(methods), parse_mode=ParseMode.HTML)
 
     elif data == "admin_channels":
+        await query.answer()
         channels = database.get_all_channels()
         text = (
             f"📢 <b>Mandatory Channels & Groups Manager</b>\n\n"
@@ -212,6 +217,8 @@ async def admin_menu_callback_handler(update: Update, context: ContextTypes.DEFA
         if ch:
             database.remove_channel(channel_id)
             await query.answer(f"✅ Removed {ch['title']}", show_alert=True)
+        else:
+            await query.answer()
         channels = database.get_all_channels()
         try:
             await query.edit_message_text(
@@ -223,6 +230,7 @@ async def admin_menu_callback_handler(update: Update, context: ContextTypes.DEFA
             pass
 
     elif data == "admin_close":
+        await query.answer()
         await query.edit_message_text("🔒 Admin panel closed.")
 
 
@@ -266,6 +274,10 @@ def extract_chat_identifier(chat_input: str, msg: Any = None) -> Any:
 
 async def add_channel_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Starts add channel/group flow (supports single and bulk/multiple channels at once)."""
+    if not await is_admin_authorized(update):
+        if update.callback_query:
+            await update.callback_query.answer("⛔ Unauthorized", show_alert=True)
+        return ConversationHandler.END
     query = update.callback_query
     await query.answer()
 
@@ -441,6 +453,10 @@ async def add_channel_direct_command(update: Update, context: ContextTypes.DEFAU
 
 async def set_reward_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Starts reward modification."""
+    if not await is_admin_authorized(update):
+        if update.callback_query:
+            await update.callback_query.answer("⛔ Unauthorized", show_alert=True)
+        return ConversationHandler.END
     query = update.callback_query
     await query.answer()
 
@@ -482,6 +498,10 @@ async def set_reward_received(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 async def broadcast_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Starts broadcast workflow."""
+    if not await is_admin_authorized(update):
+        if update.callback_query:
+            await update.callback_query.answer("⛔ Unauthorized", show_alert=True)
+        return ConversationHandler.END
     query = update.callback_query
     await query.answer()
 
@@ -590,6 +610,10 @@ async def broadcast_received(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 async def admin_add_method_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Starts the dynamic method creation flow."""
+    if not await is_admin_authorized(update):
+        if update.callback_query:
+            await update.callback_query.answer("⛔ Unauthorized", show_alert=True)
+        return ConversationHandler.END
     query = update.callback_query
     if query:
         await query.answer()
@@ -738,6 +762,10 @@ async def admin_add_m_price_received(update: Update, context: ContextTypes.DEFAU
 
 async def admin_edit_m_content_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Starts editing content/photo for a specific method."""
+    if not await is_admin_authorized(update):
+        if update.callback_query:
+            await update.callback_query.answer("⛔ Unauthorized", show_alert=True)
+        return ConversationHandler.END
     query = update.callback_query
     await query.answer()
     mid = int(query.data.split("_")[3])
@@ -783,6 +811,10 @@ async def admin_edit_m_content_received(update: Update, context: ContextTypes.DE
 
 async def admin_edit_m_refs_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Starts editing required referrals for a method."""
+    if not await is_admin_authorized(update):
+        if update.callback_query:
+            await update.callback_query.answer("⛔ Unauthorized", show_alert=True)
+        return ConversationHandler.END
     query = update.callback_query
     await query.answer()
     mid = int(query.data.split("_")[3])
@@ -824,6 +856,10 @@ async def admin_edit_m_refs_received(update: Update, context: ContextTypes.DEFAU
 
 async def admin_edit_m_price_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Starts editing price for a method."""
+    if not await is_admin_authorized(update):
+        if update.callback_query:
+            await update.callback_query.answer("⛔ Unauthorized", show_alert=True)
+        return ConversationHandler.END
     query = update.callback_query
     await query.answer()
     mid = int(query.data.split("_")[3])

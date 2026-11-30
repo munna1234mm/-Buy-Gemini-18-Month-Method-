@@ -40,11 +40,14 @@ pip install -r requirements.txt
 ### 2. Configuration (`.env`)
 The `.env` file contains your configuration:
 ```env
-BOT_TOKEN=8617211126:AAEQoT7QzYx31pidbajzW5i2jF5pr6jFS28
+BOT_TOKEN=YOUR_TELEGRAM_BOT_TOKEN
 ADMIN_IDS=YOUR_TELEGRAM_USER_ID
 DEFAULT_REFERRAL_REWARD=10
 CURRENCY_NAME=Points
 DATABASE_PATH=bot_database.db
+FIREBASE_DATABASE_URL=
+FIREBASE_NAMESPACE=nexvora_gemini_bot_v2
+FIREBASE_AUTH_SECRET=
 ```
 
 > **Note:** If `ADMIN_IDS` is left empty, the first user who opens `/admin` will automatically be granted Admin access.

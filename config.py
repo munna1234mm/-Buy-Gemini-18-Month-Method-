@@ -14,8 +14,10 @@ if 6575066703 not in ADMIN_IDS:
 DEFAULT_REFERRAL_REWARD = float(os.getenv("DEFAULT_REFERRAL_REWARD", "0.5"))
 CURRENCY_NAME = os.getenv("CURRENCY_NAME", "USDT")
 DATABASE_PATH = os.getenv("DATABASE_PATH", "bot_database.db")
-GEMINI_METHOD_LINK = os.getenv("GEMINI_METHOD_LINK", "https://t.me/SARKAR_COMPUTER")
+GEMINI_METHOD_LINK = os.getenv("GEMINI_METHOD_LINK", "").strip()
 
 # Firebase Realtime Database
 FIREBASE_DATABASE_URL = os.getenv("FIREBASE_DATABASE_URL", "https://tryyhtyryt-default-rtdb.firebaseio.com").rstrip("/")
+FIREBASE_NAMESPACE = os.getenv("FIREBASE_NAMESPACE", "nexvora_gemini_bot_v2").strip("/")
+FIREBASE_AUTH_SECRET = os.getenv("FIREBASE_AUTH_SECRET", "").strip()
 
